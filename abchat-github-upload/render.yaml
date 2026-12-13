@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: abchat
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips=*
+    envVars:
+      - key: ABCHAT_HTTPS
+        value: "true"
+      - key: ABCHAT_SECRET_KEY
+        generateValue: true
