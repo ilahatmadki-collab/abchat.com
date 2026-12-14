@@ -14,6 +14,7 @@ import math
 import re
 import struct
 import subprocess
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -108,11 +109,13 @@ _TRANSLATION_CACHE: dict[tuple[str, str], str] = {}
 
 
 def _ipv4_async_client(timeout: float = 10.0) -> httpx.AsyncClient:
-    """Use IPv4 transport to avoid blackholed IPv6 timeouts on Windows networks."""
-    return httpx.AsyncClient(
-        transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
-        timeout=timeout,
-    )
+    """Force IPv4 on Windows to avoid blackholed IPv6 timeouts; use default transport on Linux/cloud."""
+    if sys.platform == "win32":
+        return httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+            timeout=timeout,
+        )
+    return httpx.AsyncClient(timeout=timeout)
 
 
 def _guess_mymemory_source(text: str, target_code: str) -> str:
@@ -179,7 +182,11 @@ async def _translate_mymemory(text: str, target_code: str) -> str:
     async with _ipv4_async_client(timeout=8.0) as client:
         resp = await client.get(
             "https://api.mymemory.translated.net/get",
-            params={"q": text[:500], "langpair": f"{src_code}|{mm_target}"},
+            params={
+                "q": text[:500],
+                "langpair": f"{src_code}|{mm_target}",
+                "de": "abchat.community@gmail.com",
+            },
             headers={"User-Agent": "Mozilla/5.0"},
         )
         resp.raise_for_status()

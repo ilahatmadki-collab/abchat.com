@@ -221,6 +221,7 @@ async def api_send_translated_voice(
     voiceSeconds: int = Form(...),
     replyToId: str | None = Form(default=None),
     transcript: str | None = Form(default=None),
+    translatedText: str | None = Form(default=None),
     audio: UploadFile = File(...),
     user_id: str = Depends(auth.require_user_id),
 ):
@@ -235,6 +236,7 @@ async def api_send_translated_voice(
         reply_to_id=replyToId or None,
         client_transcript=transcript or None,
         source_language=sourceLanguage or "auto",
+        client_translated_text=translatedText or None,
     )
     await realtime_manager.broadcast_refresh()
     return result

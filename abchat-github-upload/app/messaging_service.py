@@ -288,6 +288,7 @@ async def send_translated_voice_message(
     reply_to_id: str | None = None,
     client_transcript: str | None = None,
     source_language: str = "auto",
+    client_translated_text: str | None = None,
 ) -> dict[str, str | bool]:
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="We couldn't hear any speech. Please record again.")
@@ -306,19 +307,24 @@ async def send_translated_voice_message(
     else:
         preferred = ("en-IN", "en-US", "hi-IN")
 
-    transcript = (await transcribe_audio_bytes(audio_bytes, audio_filename, preferred)).strip()
-    if not transcript and client_transcript:
-        transcript = client_transcript.strip()
-    if not transcript:
-        raise HTTPException(status_code=400, detail="We couldn't hear any speech. Please record again.")
+    transcript = ""
+    if not client_translated_text or not client_translated_text.strip():
+        transcript = (await transcribe_audio_bytes(audio_bytes, audio_filename, preferred)).strip()
+        if not transcript and client_transcript:
+            transcript = client_transcript.strip()
+        if not transcript:
+            raise HTTPException(status_code=400, detail="We couldn't hear any speech. Please record again.")
 
-    try:
-        translated = await prepare_voice_translation(transcript, target_language, translate_text)  # type: ignore[arg-type]
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Voice translation is unavailable right now. Your voice note was not sent.",
-        ) from exc
+    if client_translated_text and client_translated_text.strip():
+        translated = client_translated_text.strip()
+    else:
+        try:
+            translated = await prepare_voice_translation(transcript, target_language, translate_text)  # type: ignore[arg-type]
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Voice translation is unavailable right now. Your voice note was not sent.",
+            ) from exc
 
     # Save both the user's real recorded voice and the translated spoken audio.
     orig_ext = Path(audio_filename).suffix.lstrip(".").lower() or "webm"
