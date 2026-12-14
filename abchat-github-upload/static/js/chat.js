@@ -987,6 +987,33 @@
     }
   }
 
+  async function browserTranslateText(text, targetLang) {
+    if (!targetLang || targetLang === "original") return text;
+    const tl = targetLang === "zh" ? "zh-CN" : targetLang;
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
+      const res = await fetch(url);
+      if (res.ok) {
+        const payload = await res.json();
+        const segs = Array.isArray(payload) && Array.isArray(payload[0]) ? payload[0] : [];
+        const joined = segs.map((s) => (Array.isArray(s) && s[0] ? String(s[0]) : "")).join("").trim();
+        if (joined) return joined;
+      }
+    } catch {}
+    try {
+      const src = /[\u0900-\u097F]/.test(text) ? "hi" : (tl === "en" ? "hi" : "en");
+      if (src === tl) return text;
+      const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 500))}&langpair=${encodeURIComponent(`${src}|${tl}`)}`;
+      const res = await fetch(mmUrl);
+      if (res.ok) {
+        const data = await res.json();
+        const out = String(data?.responseData?.translatedText || "").trim();
+        if (out && !out.toUpperCase().includes("MYMEMORY WARNING")) return out;
+      }
+    } catch {}
+    return null;
+  }
+
   async function sendTextMessage() {
     const content = els.messageInput.value.trim();
     if (!content || state.sending || !state.selectedId) return;
@@ -1014,6 +1041,32 @@
       els.replyBanner.classList.add("hidden");
       await refreshData();
     } catch (err) {
+      if (targetLanguage !== "original") {
+        const fallbackTranslated = await browserTranslateText(content, targetLanguage);
+        if (fallbackTranslated) {
+          try {
+            await api("/api/messages", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                conversationId: state.selectedId,
+                content: fallbackTranslated,
+                kind: "text",
+                targetLanguage: "original",
+                replyToId: state.replyTo ? state.replyTo.id : null,
+              }),
+            });
+            state.replyTo = null;
+            els.replyBanner.classList.add("hidden");
+            await refreshData();
+            return;
+          } catch (innerErr) {
+            els.messageInput.value = content;
+            showToast(innerErr.message, "error");
+            return;
+          }
+        }
+      }
       els.messageInput.value = content;
       showToast(err.message, "error");
     } finally {
@@ -1108,15 +1161,26 @@
         els.sendingStatus.classList.remove("hidden");
         try {
           if (lang !== "original") {
-            const fd = new FormData();
-            fd.append("audio", new File([blob], "voice.webm", { type: blob.type || "audio/webm" }));
-            fd.append("conversationId", state.selectedId);
-            fd.append("targetLanguage", lang);
-            fd.append("sourceLanguage", els.sourceLangSelect?.value || "auto");
-            fd.append("voiceSeconds", String(seconds));
-            if (state.speechTranscript) fd.append("transcript", state.speechTranscript);
-            if (state.replyTo) fd.append("replyToId", state.replyTo.id);
-            await api("/api/messages/voice-translated", { method: "POST", body: fd });
+            const buildVoiceFd = (translatedText = "") => {
+              const fd = new FormData();
+              fd.append("audio", new File([blob], "voice.webm", { type: blob.type || "audio/webm" }));
+              fd.append("conversationId", state.selectedId);
+              fd.append("targetLanguage", lang);
+              fd.append("sourceLanguage", els.sourceLangSelect?.value || "auto");
+              fd.append("voiceSeconds", String(seconds));
+              if (state.speechTranscript) fd.append("transcript", state.speechTranscript);
+              if (translatedText) fd.append("translatedText", translatedText);
+              if (state.replyTo) fd.append("replyToId", state.replyTo.id);
+              return fd;
+            };
+            try {
+              await api("/api/messages/voice-translated", { method: "POST", body: buildVoiceFd() });
+            } catch (serverErr) {
+              if (!state.speechTranscript) throw serverErr;
+              const translatedText = await browserTranslateText(state.speechTranscript, lang);
+              if (!translatedText) throw serverErr;
+              await api("/api/messages/voice-translated", { method: "POST", body: buildVoiceFd(translatedText) });
+            }
             showToast("Voice note translated and sent", "success");
           } else {
             const fd = new FormData();
